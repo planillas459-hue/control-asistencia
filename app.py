@@ -3,6 +3,7 @@ import pandas as pd
 import psycopg2
 import hashlib
 from datetime import date
+from fpdf import FPDF
 
 st.set_page_config(page_title="Control de Asistencia", page_icon="📋", layout="wide")
 
@@ -11,6 +12,64 @@ def encriptar(clave):
 
 def conectar():
     return psycopg2.connect(st.secrets["DATABASE_URL"])
+
+def limpiar_txt(texto):
+    return str(texto).encode("latin-1", "replace").decode("latin-1")
+
+def generar_pdf_reporte(df_resumen, df_detalle, f_desde, f_hasta, titulo_filtro):
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.cell(0, 10, limpiar_txt("REPORTE DE INASISTENCIAS, PERMISOS Y DIAS LIBRES"), ln=True, align="C")
+    
+    pdf.set_font("Helvetica", "", 10)
+    pdf.cell(0, 7, limpiar_txt(f"Periodo: {f_desde} al {f_hasta} | Filtro: {titulo_filtro}"), ln=True, align="C")
+    pdf.ln(6)
+
+    # Tabla 1: Acumulado por Empleado
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, limpiar_txt("1. RESUMEN ACUMULADO POR EMPLEADO (DIAS)"), ln=True)
+    pdf.set_font("Helvetica", "B", 8)
+    pdf.set_fill_color(230, 230, 230)
+    anchos_r = [25, 55, 22, 22, 22, 22, 22]
+    headers_r = ["Cedula", "Nombre y Apellido", "D. Libres", "Permisos", "Inas. Just.", "Inas. Inj.", "Total Dias"]
+    for i, h in enumerate(headers_r):
+        pdf.cell(anchos_r[i], 7, limpiar_txt(h), border=1, fill=True, align="C")
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 8)
+    for _, row in df_resumen.iterrows():
+        pdf.cell(anchos_r[0], 6, limpiar_txt(row["Cédula"]), border=1)
+        pdf.cell(anchos_r[1], 6, limpiar_txt(row["Empleado"][:30]), border=1)
+        pdf.cell(anchos_r[2], 6, str(row["Días Libres"]), border=1, align="C")
+        pdf.cell(anchos_r[3], 6, str(row["Permisos"]), border=1, align="C")
+        pdf.cell(anchos_r[4], 6, str(row["Inas. Justificadas"]), border=1, align="C")
+        pdf.cell(anchos_r[5], 6, str(row["Inas. Injustificadas"]), border=1, align="C")
+        pdf.cell(anchos_r[6], 6, str(row["Total Días"]), border=1, align="C")
+        pdf.ln()
+
+    pdf.ln(8)
+    # Tabla 2: Detalle de Novedades
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, limpiar_txt("2. DETALLE DE PERMISOS E INASISTENCIAS"), ln=True)
+    pdf.set_font("Helvetica", "B", 8)
+    anchos_d = [24, 46, 36, 22, 22, 40]
+    headers_d = ["Cedula", "Empleado", "Tipo", "Desde", "Hasta", "Observacion"]
+    for i, h in enumerate(headers_d):
+        pdf.cell(anchos_d[i], 7, limpiar_txt(h), border=1, fill=True, align="C")
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 8)
+    for _, row in df_detalle.iterrows():
+        pdf.cell(anchos_d[0], 6, limpiar_txt(row["Cédula"]), border=1)
+        pdf.cell(anchos_d[1], 6, limpiar_txt(row["Guía"][:25]), border=1)
+        pdf.cell(anchos_d[2], 6, limpiar_txt(row["Tipo"][:22]), border=1)
+        pdf.cell(anchos_d[3], 6, str(row["Desde"]), border=1, align="C")
+        pdf.cell(anchos_d[4], 6, str(row["Hasta"]), border=1, align="C")
+        pdf.cell(anchos_d[5], 6, limpiar_txt(str(row["Observación"] or "")[:24]), border=1)
+        pdf.ln()
+
+    return bytes(pdf.output())
 
 def iniciar_db():
     conn = conectar()
@@ -58,8 +117,9 @@ if st.sidebar.button("Cerrar Sesión"):
     st.session_state.usuario = None
     st.rerun()
 
-st.title("📋 Control de Inasistencias y Días Libres")
+st.title("📋 Control de Inasistencias, Permisos y Días Libres")
 conn = conectar()
+TIPOS_NOVEDAD = ["Día Libre", "Permiso", "Inasistencia Justificada", "Inasistencia Injustificada"]
 if user["cargo"] == "Coordinador":
     t1, t2 = st.tabs(["📝 Nuevo Registro", "✏️ Historial y Modificaciones"])
     
@@ -71,10 +131,10 @@ if user["cargo"] == "Coordinador":
             mapa_g = {f"{r['nombre']} {r['apellido']}": r['cedula'] for _, r in guias.iterrows()}
             with st.form("f_nov"):
                 g_sel = st.selectbox("Guía:", list(mapa_g.keys()))
-                tipo = st.selectbox("Tipo:", ["Día Libre", "Inasistencia Justificada", "Inasistencia Injustificada"])
+                tipo = st.selectbox("Tipo:", TIPOS_NOVEDAD)
                 f1 = st.date_input("Fecha Inicio", date.today())
                 f2 = st.date_input("Fecha Fin", date.today())
-                obs = st.text_area("Observación")
+                obs = st.text_area("Observación / Motivo del permiso o inasistencia")
                 if st.form_submit_button("Guardar Registro"):
                     if f2 < f1:
                         st.error("La fecha final no puede ser menor a la inicial.")
@@ -94,9 +154,8 @@ if user["cargo"] == "Coordinador":
             st.subheader("✏️ Modificar o Eliminar Registro Pendiente")
             id_e = st.selectbox("ID a editar:", pend["ID"].tolist())
             fila = pend[pend["ID"] == id_e].iloc[0]
-            tipos = ["Día Libre", "Inasistencia Justificada", "Inasistencia Injustificada"]
             with st.form("f_ed_c"):
-                ntipo = st.selectbox("Tipo:", tipos, index=tipos.index(fila["Tipo"]) if fila["Tipo"] in tipos else 0)
+                ntipo = st.selectbox("Tipo:", TIPOS_NOVEDAD, index=TIPOS_NOVEDAD.index(fila["Tipo"]) if fila["Tipo"] in TIPOS_NOVEDAD else 0)
                 nf1 = st.date_input("Desde", fila["Desde"])
                 nf2 = st.date_input("Hasta", fila["Hasta"])
                 nobs = st.text_area("Observación", value=fila["Observación"] or "")
@@ -116,7 +175,7 @@ if user["cargo"] == "Coordinador":
                     st.warning("Eliminado.")
                     st.rerun()
 elif user["cargo"] == "Supervisor":
-    t1, t2 = st.tabs(["🔍 Revisión de Registros", "👥 Gestión de Personal"])
+    t1, t2, t3 = st.tabs(["🔍 Revisión de Registros", "📄 Reportes PDF y Acumulados", "👥 Gestión de Personal"])
     
     with t1:
         est_f = st.selectbox("Filtrar por estado:", ["TODOS", "PENDIENTE", "APROBADO", "RECHAZADO"])
@@ -131,12 +190,11 @@ elif user["cargo"] == "Supervisor":
             st.subheader("✅ Validar o Editar Registro")
             id_s = st.selectbox("Selecciona ID:", df_r["ID"].tolist())
             fila_s = df_r[df_r["ID"] == id_s].iloc[0]
-            tipos = ["Día Libre", "Inasistencia Justificada", "Inasistencia Injustificada"]
             estados = ["PENDIENTE", "APROBADO", "RECHAZADO"]
             with st.form("f_sup_ed"):
                 st.write(f"**Guía:** {fila_s['Guía']} | **Coordinador:** {fila_s['Coordinador']}")
                 est_n = st.selectbox("Estado:", estados, index=estados.index(fila_s["Estado"]))
-                tip_n = st.selectbox("Tipo:", tipos, index=tipos.index(fila_s["Tipo"]) if fila_s["Tipo"] in tipos else 0)
+                tip_n = st.selectbox("Tipo:", TIPOS_NOVEDAD, index=TIPOS_NOVEDAD.index(fila_s["Tipo"]) if fila_s["Tipo"] in TIPOS_NOVEDAD else 0)
                 f1_n = st.date_input("Desde", fila_s["Desde"])
                 f2_n = st.date_input("Hasta", fila_s["Hasta"])
                 obs_n = st.text_area("Observación", value=fila_s["Observación"] or "")
@@ -155,7 +213,58 @@ elif user["cargo"] == "Supervisor":
                     cur.close()
                     st.warning("Eliminado.")
                     st.rerun()
+
     with t2:
+        st.subheader("📊 Acumulado de Inasistencias, Permisos y Días Libres")
+        col_f1, col_f2, col_f3 = st.columns(3)
+        rep_desde = col_f1.date_input("Desde fecha:", date.today().replace(day=1), key="rep_d")
+        rep_hasta = col_f2.date_input("Hasta fecha:", date.today(), key="rep_h")
+        rep_est = col_f3.selectbox("Incluir registros en estado:", ["Solo APROBADOS", "TODOS (Aprobados + Pendientes)"])
+        
+        q_rep = 'SELECT p.cedula AS "Cédula", p.nombre || \' \' || p.apellido AS "Guía", r.tipo AS "Tipo", r.fecha_inicio AS "Desde", r.fecha_fin AS "Hasta", (r.fecha_fin - r.fecha_inicio + 1) AS "Dias", r.observacion AS "Observación" FROM registros r JOIN personal p ON r.empleado_cedula = p.cedula WHERE r.fecha_inicio >= %s AND r.fecha_fin <= %s'
+        if rep_est == "Solo APROBADOS":
+            q_rep += " AND r.estado_revision = 'APROBADO'"
+        else:
+            q_rep += " AND r.estado_revision != 'RECHAZADO'"
+        q_rep += " ORDER BY p.nombre, r.fecha_inicio"
+        
+        df_det = pd.read_sql_query(q_rep, conn, params=(rep_desde, rep_hasta))
+        
+        if df_det.empty:
+            st.info("No hay registros en el rango de fechas y estado seleccionados.")
+        else:
+            resumen_lista = []
+            for (ced_emp, nom_emp), grupo in df_det.groupby(["Cédula", "Guía"]):
+                d_lib = int(grupo[grupo["Tipo"] == "Día Libre"]["Dias"].sum())
+                d_per = int(grupo[grupo["Tipo"] == "Permiso"]["Dias"].sum())
+                d_ij = int(grupo[grupo["Tipo"] == "Inasistencia Justificada"]["Dias"].sum())
+                d_ii = int(grupo[grupo["Tipo"] == "Inasistencia Injustificada"]["Dias"].sum())
+                resumen_lista.append({
+                    "Cédula": ced_emp,
+                    "Empleado": nom_emp,
+                    "Días Libres": d_lib,
+                    "Permisos": d_per,
+                    "Inas. Justificadas": d_ij,
+                    "Inas. Injustificadas": d_ii,
+                    "Total Días": d_lib + d_per + d_ij + d_ii
+                })
+            df_res = pd.DataFrame(resumen_lista)
+            
+            st.markdown("#### Resumen Acumulado (en días)")
+            st.dataframe(df_res, use_container_width=True, hide_index=True)
+            
+            st.markdown("#### Detalle de Movimientos")
+            st.dataframe(df_det[["Cédula", "Guía", "Tipo", "Desde", "Hasta", "Dias", "Observación"]], use_container_width=True, hide_index=True)
+            
+            pdf_bytes = generar_pdf_reporte(df_res, df_det, rep_desde, rep_hasta, rep_est)
+            st.download_button(
+                label="📥 Descargar Reporte Completo en PDF",
+                data=pdf_bytes,
+                file_name=f"Reporte_Asistencia_{rep_desde}_al_{rep_hasta}.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+    with t3:
         st.subheader("➕ Registrar Nuevo Personal")
         coords = pd.read_sql_query("SELECT cedula, nombre, apellido FROM personal WHERE cargo = 'Coordinador' ORDER BY nombre", conn)
         mapa_c = {"Ninguno": None}
