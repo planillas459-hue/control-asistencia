@@ -16,19 +16,16 @@ def conectar():
 def limpiar_txt(texto):
     return str(texto).encode("latin-1", "replace").decode("latin-1")
 
-def generar_pdf_reporte(df_resumen, df_detalle, f_desde, f_hasta, titulo_filtro):
+def generar_pdf_acumulado(df_resumen, f_desde, f_hasta, estado_filtro):
     pdf = FPDF()
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 15)
-    pdf.cell(0, 10, limpiar_txt("REPORTE DE INASISTENCIAS, PERMISOS Y DIAS LIBRES"), ln=True, align="C")
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 10, limpiar_txt("REPORTE ACUMULADO DE INASISTENCIAS, PERMISOS Y DIAS LIBRES"), ln=True, align="C")
     
     pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 7, limpiar_txt(f"Periodo: {f_desde} al {f_hasta} | Filtro: {titulo_filtro}"), ln=True, align="C")
+    pdf.cell(0, 7, limpiar_txt(f"Periodo: {f_desde} al {f_hasta} | Estado: {estado_filtro}"), ln=True, align="C")
     pdf.ln(6)
 
-    # Tabla 1: Acumulado por Empleado
-    pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, limpiar_txt("1. RESUMEN ACUMULADO POR EMPLEADO (DIAS)"), ln=True)
     pdf.set_font("Helvetica", "B", 8)
     pdf.set_fill_color(230, 230, 230)
     anchos_r = [25, 55, 22, 22, 22, 22, 22]
@@ -48,11 +45,20 @@ def generar_pdf_reporte(df_resumen, df_detalle, f_desde, f_hasta, titulo_filtro)
         pdf.cell(anchos_r[6], 6, str(row["Total Días"]), border=1, align="C")
         pdf.ln()
 
-    pdf.ln(8)
-    # Tabla 2: Detalle de Novedades
-    pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, limpiar_txt("2. DETALLE DE PERMISOS E INASISTENCIAS"), ln=True)
+    return bytes(pdf.output())
+
+def generar_pdf_detallado(df_detalle, f_desde, f_hasta, estado_filtro):
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 10, limpiar_txt("REPORTE DETALLADO DE PERMISOS, INASISTENCIAS Y DIAS LIBRES"), ln=True, align="C")
+    
+    pdf.set_font("Helvetica", "", 10)
+    pdf.cell(0, 7, limpiar_txt(f"Periodo: {f_desde} al {f_hasta} | Estado: {estado_filtro}"), ln=True, align="C")
+    pdf.ln(6)
+
     pdf.set_font("Helvetica", "B", 8)
+    pdf.set_fill_color(230, 230, 230)
     anchos_d = [24, 46, 36, 22, 22, 40]
     headers_d = ["Cedula", "Empleado", "Tipo", "Desde", "Hasta", "Observacion"]
     for i, h in enumerate(headers_d):
@@ -121,12 +127,12 @@ st.title("📋 Control de Inasistencias, Permisos y Días Libres")
 conn = conectar()
 TIPOS_NOVEDAD = ["Día Libre", "Permiso", "Inasistencia Justificada", "Inasistencia Injustificada"]
 if user["cargo"] == "Coordinador":
-    t1, t2 = st.tabs(["📝 Nuevo Registro", "✏️ Historial y Modificaciones"])
+    t1, t2, t3 = st.tabs(["📝 Nuevo Registro", "✏️ Historial y Modificaciones", "👥 Mis Guías (Registrar)"])
     
     with t1:
         guias = pd.read_sql_query("SELECT cedula, nombre, apellido FROM personal WHERE coordinador_cedula = %s AND cargo = 'Guía' ORDER BY nombre", conn, params=(user["cedula"],))
         if guias.empty:
-            st.warning("No tienes guías asignados.")
+            st.warning("No tienes guías asignados. Regístralos en la pestaña 'Mis Guías (Registrar)'.")
         else:
             mapa_g = {f"{r['nombre']} {r['apellido']}": r['cedula'] for _, r in guias.iterrows()}
             with st.form("f_nov"):
@@ -174,6 +180,33 @@ if user["cargo"] == "Coordinador":
                     cur.close()
                     st.warning("Eliminado.")
                     st.rerun()
+
+    with t3:
+        st.subheader("➕ Registrar Nuevo Guía a mi Equipo")
+        with st.form("f_coord_guia"):
+            c_ced = st.text_input("Cédula del Guía (Ej: V-12345678)").strip().upper()
+            c_nom = st.text_input("Nombre").strip()
+            c_ape = st.text_input("Apellido").strip()
+            if st.form_submit_button("Registrar Guía"):
+                if not c_ced or not c_nom or not c_ape:
+                    st.error("Cédula, nombre y apellido son obligatorios.")
+                else:
+                    cur = conn.cursor()
+                    try:
+                        cur.execute("INSERT INTO personal (cedula, nombre, apellido, cargo, coordinador_cedula, password_hash) VALUES (%s, %s, %s, 'Guía', %s, NULL)", (c_ced, c_nom, c_ape, user["cedula"]))
+                        conn.commit()
+                        st.success(f"Guía {c_nom} {c_ape} registrado y asignado a tu equipo.")
+                        st.rerun()
+                    except psycopg2.IntegrityError:
+                        conn.rollback()
+                        st.error("Ya existe una persona registrada con esa cédula en el sistema.")
+                    finally:
+                        cur.close()
+
+        st.divider()
+        st.subheader("📋 Mis Guías Asignados")
+        mis_guias = pd.read_sql_query('SELECT cedula AS "Cédula", nombre AS "Nombre", apellido AS "Apellido", cargo AS "Cargo" FROM personal WHERE coordinador_cedula = %s AND cargo = \'Guía\' ORDER BY nombre', conn, params=(user["cedula"],))
+        st.dataframe(mis_guias, use_container_width=True, hide_index=True)
 elif user["cargo"] == "Supervisor":
     t1, t2, t3 = st.tabs(["🔍 Revisión de Registros", "📄 Reportes PDF y Acumulados", "👥 Gestión de Personal"])
     
@@ -219,19 +252,13 @@ elif user["cargo"] == "Supervisor":
         col_f1, col_f2, col_f3 = st.columns(3)
         rep_desde = col_f1.date_input("Desde fecha:", date.today().replace(day=1), key="rep_d")
         rep_hasta = col_f2.date_input("Hasta fecha:", date.today(), key="rep_h")
-        rep_est = col_f3.selectbox("Incluir registros en estado:", ["Solo APROBADOS", "TODOS (Aprobados + Pendientes)"])
+        rep_est = col_f3.selectbox("Estado de registros:", ["APROBADO", "PENDIENTE"])
         
-        q_rep = 'SELECT p.cedula AS "Cédula", p.nombre || \' \' || p.apellido AS "Guía", r.tipo AS "Tipo", r.fecha_inicio AS "Desde", r.fecha_fin AS "Hasta", (r.fecha_fin - r.fecha_inicio + 1) AS "Dias", r.observacion AS "Observación" FROM registros r JOIN personal p ON r.empleado_cedula = p.cedula WHERE r.fecha_inicio >= %s AND r.fecha_fin <= %s'
-        if rep_est == "Solo APROBADOS":
-            q_rep += " AND r.estado_revision = 'APROBADO'"
-        else:
-            q_rep += " AND r.estado_revision != 'RECHAZADO'"
-        q_rep += " ORDER BY p.nombre, r.fecha_inicio"
-        
-        df_det = pd.read_sql_query(q_rep, conn, params=(rep_desde, rep_hasta))
+        q_rep = 'SELECT p.cedula AS "Cédula", p.nombre || \' \' || p.apellido AS "Guía", r.tipo AS "Tipo", r.fecha_inicio AS "Desde", r.fecha_fin AS "Hasta", (r.fecha_fin - r.fecha_inicio + 1) AS "Dias", r.observacion AS "Observación" FROM registros r JOIN personal p ON r.empleado_cedula = p.cedula WHERE r.fecha_inicio >= %s AND r.fecha_fin <= %s AND r.estado_revision = %s ORDER BY p.nombre, r.fecha_inicio'
+        df_det = pd.read_sql_query(q_rep, conn, params=(rep_desde, rep_hasta, rep_est))
         
         if df_det.empty:
-            st.info("No hay registros en el rango de fechas y estado seleccionados.")
+            st.info(f"No hay registros en estado {rep_est} para el rango de fechas seleccionado.")
         else:
             resumen_lista = []
             for (ced_emp, nom_emp), grupo in df_det.groupby(["Cédula", "Guía"]):
@@ -250,17 +277,28 @@ elif user["cargo"] == "Supervisor":
                 })
             df_res = pd.DataFrame(resumen_lista)
             
-            st.markdown("#### Resumen Acumulado (en días)")
+            st.markdown("#### 1. Vista Previa: Resumen Acumulado (en días)")
             st.dataframe(df_res, use_container_width=True, hide_index=True)
             
-            st.markdown("#### Detalle de Movimientos")
+            st.markdown("#### 2. Vista Previa: Detalle de Movimientos")
             st.dataframe(df_det[["Cédula", "Guía", "Tipo", "Desde", "Hasta", "Dias", "Observación"]], use_container_width=True, hide_index=True)
             
-            pdf_bytes = generar_pdf_reporte(df_res, df_det, rep_desde, rep_hasta, rep_est)
-            st.download_button(
-                label="📥 Descargar Reporte Completo en PDF",
-                data=pdf_bytes,
-                file_name=f"Reporte_Asistencia_{rep_desde}_al_{rep_hasta}.pdf",
+            st.divider()
+            col_pdf1, col_pdf2 = st.columns(2)
+            pdf_acum = generar_pdf_acumulado(df_res, rep_desde, rep_hasta, rep_est)
+            pdf_det = generar_pdf_detallado(df_det, rep_desde, rep_hasta, rep_est)
+            
+            col_pdf1.download_button(
+                label="📥 Descargar PDF Acumulado",
+                data=pdf_acum,
+                file_name=f"Acumulado_{rep_est}_{rep_desde}_al_{rep_hasta}.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+            col_pdf2.download_button(
+                label="📥 Descargar PDF Detallado",
+                data=pdf_det,
+                file_name=f"Detallado_{rep_est}_{rep_desde}_al_{rep_hasta}.pdf",
                 mime="application/pdf",
                 use_container_width=True
             )
