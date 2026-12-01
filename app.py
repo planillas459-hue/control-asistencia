@@ -110,11 +110,8 @@ if user_actual["cargo"] == "Coordinador":
         if not pendientes.empty:
             st.divider()
             st.subheader("✏️ Modificar o Eliminar un Registro Pendiente")
-            st.info("Solo puedes editar registros que aún no han sido revisados por el Supervisor.")
-            
             id_edit = st.selectbox("Selecciona el ID del registro a corregir:", pendientes["ID"].tolist())
             fila_actual = pendientes[pendientes["ID"] == id_edit].iloc[0]
-            
             tipos_lista = ["Día Libre", "Inasistencia Justificada", "Inasistencia Injustificada"]
             idx_tipo = tipos_lista.index(fila_actual["Tipo"]) if fila_actual["Tipo"] in tipos_lista else 0
             
@@ -138,7 +135,7 @@ if user_actual["cargo"] == "Coordinador":
                         cur.execute("UPDATE registros SET tipo = %s, fecha_inicio = %s, fecha_fin = %s, observacion = %s WHERE id = %s AND registrado_por = %s", (nuevo_tipo, nueva_f1, nueva_f2, nueva_obs, int(id_edit), user_actual["cedula"]))
                         conn.commit()
                         cur.close()
-                        st.success(f"✅ Registro #{id_edit} modificado correctamente.")
+                        st.success(f"✅ Registro #{id_edit} modificado.")
                         st.rerun()
                 
                 if eliminar_reg:
@@ -172,3 +169,135 @@ elif user_actual["cargo"] == "Supervisor":
             col_izq, col_der = st.columns(2)
             with col_izq:
                 st.markdown("#### ✅ Validar Estado Rápido")
+                id_sel = st.selectbox("Selecciona ID:", df_reg["ID"].tolist(), key="sel_val")
+nuevo_estado = st.selectbox("Nuevo Estado:", ["APROBADO", "RECHAZADO", "PENDIENTE"])
+if st.button("Actualizar Estado", use_container_width=True):
+cur = conn.cursor()
+cur.execute("UPDATE registros SET estado_revision = %s WHERE id = %s", (nuevo_estado, int(id_sel)))
+conn.commit()
+cur.close()
+st.success(f"Registro #{id_sel} actualizado a {nuevo_estado}.")
+st.rerun()
+with col_der:
+st.markdown("#### ✏️ Corregir Datos de un Registro")
+id_edit_sup = st.selectbox("Selecciona ID a editar:", df_reg["ID"].tolist(), key="sel_edit_sup")
+fila_sup = df_reg[df_reg["ID"] == id_edit_sup].iloc[0]
+tipos_lista = ["Día Libre", "Inasistencia Justificada", "Inasistencia Injustificada"]
+idx_t = tipos_lista.index(fila_sup["Tipo"]) if fila_sup["Tipo"] in tipos_lista else 0
+with st.form("form_edit_sup"):
+st.write(f"Guía: {fila_sup['Guía']} | Reportado por: {fila_sup['Coordinador']}")
+t_sup = st.selectbox("Tipo:", tipos_lista, index=idx_t)
+c_f1, c_f2 = st.columns(2)
+f1_sup = c_f1.date_input("Desde", fila_sup["Desde"])
+f2_sup = c_f2.date_input("Hasta", fila_sup["Hasta"])
+obs_sup = st.text_area("Observación", value=fila_sup["Observación"] or "")
+b1, b2 = st.columns(2)
+btn_save_sup = b1.form_submit_button("💾 Guardar Corrección", use_container_width=True)
+btn_del_sup = b2.form_submit_button("🗑️ Eliminar", use_container_width=True)
+if btn_save_sup:
+if f2_sup < f1_sup:
+st.error("La fecha final no puede ser menor a la inicial.")
+else:
+cur = conn.cursor()
+cur.execute("UPDATE registros SET tipo = %s, fecha_inicio = %s, fecha_fin = %s, observacion = %s WHERE id = %s", (t_sup, f1_sup, f2_sup, obs_sup, int(id_edit_sup)))
+conn.commit()
+cur.close()
+st.success(f"✅ Registro #{id_edit_sup} corregido.")
+st.rerun()
+if btn_del_sup:
+cur = conn.cursor()
+cur.execute("DELETE FROM registros WHERE id = %s", (int(id_edit_sup),))
+conn.commit()
+cur.close()
+st.warning(f"🗑️ Registro #{id_edit_sup} eliminado.")
+st.rerun()
+with tab2:
+st.subheader("➕ Registrar Nuevo Empleado")
+coords = pd.read_sql_query("SELECT cedula, nombre, apellido FROM personal WHERE cargo = 'Coordinador' ORDER BY nombre", conn)
+mapa_coords = {"Ninguno": None}
+for _, row in coords.iterrows():
+mapa_coords[f"{row['nombre']} {row['apellido']}"] = row['cedula']
+with st.form("form_nuevo_personal"):
+c1, c2 = st.columns(2)
+ced_nueva = c1.text_input("Cédula (Ej: V-12345678)").strip().upper()
+cargo_nuevo = c2.selectbox("Cargo", ["Guía", "Coordinador", "Supervisor"])
+nom_nuevo = c1.text_input("Nombre").strip()
+ape_nuevo = c2.text_input("Apellido").strip()
+coord_sel = c1.selectbox("Coordinador Asignado (Solo para Guías):", list(mapa_coords.keys()))
+clave_nueva = c2.text_input("Contraseña de acceso (Solo Coordinadores/Supervisores)", type="password")
+if st.form_submit_button("Guardar Empleado", use_container_width=True):
+if not ced_nueva or not nom_nuevo or not ape_nuevo:
+st.error("Cédula, nombre y apellido son obligatorios.")
+elif cargo_nuevo in ["Coordinador", "Supervisor"] and not clave_nueva:
+st.error("Debes asignar una contraseña para Coordinadores y Supervisores.")
+else:
+ced_coord = mapa_coords[coord_sel]
+pass_hash = encriptar_clave(clave_nueva) if clave_nueva else None
+cur = conn.cursor()
+try:
+cur.execute("INSERT INTO personal (cedula, nombre, apellido, cargo, coordinador_cedula, password_hash) VALUES (%s, %s, %s, %s, %s, %s)", (ced_nueva, nom_nuevo, ape_nuevo, cargo_nuevo, ced_coord, pass_hash))
+conn.commit()
+st.success(f"✅ {nom_nuevo} {ape_nuevo} ({cargo_nuevo}) registrado.")
+st.rerun()
+except psycopg2.IntegrityError:
+conn.rollback()
+st.error("❌ Ya existe un empleado con esa cédula.")
+finally:
+cur.close()
+st.divider()
+st.subheader("📋 Directorio de Personal Activo")
+df_pers = pd.read_sql_query('SELECT p.cedula AS "Cédula", p.nombre AS "Nombre", p.apellido AS "Apellido", p.cargo AS "Cargo", COALESCE(c.nombre || ' ' || c.apellido, 'Ninguno') AS "Coordinador Asignado" FROM personal p LEFT JOIN personal c ON p.coordinador_cedula = c.cedula ORDER BY p.cargo, p.nombre', conn)
+st.dataframe(df_pers, use_container_width=True, hide_index=True)
+if not df_pers.empty:
+st.divider()
+st.subheader("✏️ Modificar o Eliminar Registro de Personal")
+opciones_pers = {f"{row['Nombre']} {row['Apellido']} ({row['Cédula']})": row['Cédula'] for _, row in df_pers.iterrows()}
+pers_sel_label = st.selectbox("Selecciona la persona a editar o eliminar:", list(opciones_pers.keys()))
+ced_edit_p = opciones_pers[pers_sel_label]
+pers_actual = df_pers[df_pers["Cédula"] == ced_edit_p].iloc[0]
+with st.form("form_edit_personal"):
+ec1, ec2 = st.columns(2)
+e_ced = ec1.text_input("Cédula", value=pers_actual["Cédula"]).strip().upper()
+cargos_l = ["Guía", "Coordinador", "Supervisor"]
+idx_c = cargos_l.index(pers_actual["Cargo"]) if pers_actual["Cargo"] in cargos_l else 0
+e_cargo = ec2.selectbox("Cargo", cargos_l, index=idx_c)
+e_nom = ec1.text_input("Nombre", value=pers_actual["Nombre"]).strip()
+e_ape = ec2.text_input("Apellido", value=pers_actual["Apellido"]).strip()
+lista_c_nombres = list(mapa_coords.keys())
+coord_act_nom = pers_actual["Coordinador Asignado"]
+idx_coord = lista_c_nombres.index(coord_act_nom) if coord_act_nom in lista_c_nombres else 0
+e_coord = ec1.selectbox("Coordinador Asignado:", lista_c_nombres, index=idx_coord)
+e_clave = ec2.text_input("Nueva Contraseña (dejar vacío para no cambiar)", type="password")
+b_pers1, b_pers2 = st.columns(2)
+btn_upd_p = b_pers1.form_submit_button("💾 Guardar Cambios del Empleado", use_container_width=True)
+btn_del_p = b_pers2.form_submit_button("🗑️ Eliminar Empleado", use_container_width=True)
+if btn_upd_p:
+if not e_ced or not e_nom or not e_ape:
+st.error("Cédula, nombre y apellido son obligatorios.")
+else:
+nueva_ced_coord = mapa_coords[e_coord]
+cur = conn.cursor()
+try:
+if e_clave:
+cur.execute("UPDATE personal SET cedula = %s, nombre = %s, apellido = %s, cargo = %s, coordinador_cedula = %s, password_hash = %s WHERE cedula = %s", (e_ced, e_nom, e_ape, e_cargo, nueva_ced_coord, encriptar_clave(e_clave), ced_edit_p))
+else:
+cur.execute("UPDATE personal SET cedula = %s, nombre = %s, apellido = %s, cargo = %s, coordinador_cedula = %s WHERE cedula = %s", (e_ced, e_nom, e_ape, e_cargo, nueva_ced_coord, ced_edit_p))
+conn.commit()
+st.success(f"✅ Datos de {e_nom} {e_ape} actualizados correctamente.")
+st.rerun()
+except psycopg2.IntegrityError:
+conn.rollback()
+st.error("❌ Ya existe otro empleado registrado con esa cédula.")
+finally:
+cur.close()
+if btn_del_p:
+if ced_edit_p == user_actual["cedula"]:
+st.error("❌ No puedes eliminar tu propio usuario mientras tienes la sesión abierta.")
+else:
+cur = conn.cursor()
+cur.execute("DELETE FROM personal WHERE cedula = %s", (ced_edit_p,))
+conn.commit()
+cur.close()
+st.warning(f"🗑️ Empleado {pers_actual['Nombre']} {pers_actual['Apellido']} eliminado del sistema.")
+st.rerun()
+conn.close()
