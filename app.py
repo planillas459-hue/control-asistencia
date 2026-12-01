@@ -171,4 +171,4 @@ elif user_actual["cargo"] == "Supervisor":
             st.divider()
             col_izq, col_der = st.columns(2)
             
-            with col_izq:
+            with col_izq:    
