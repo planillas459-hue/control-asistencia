@@ -74,7 +74,6 @@ st.title("📋 Control de Inasistencias y Días Libres")
 if user_actual["cargo"] == "Coordinador":
     conn = get_connection()
     tab_reg, tab_hist = st.tabs(["📝 Nuevo Registro", "✏️ Historial y Modificaciones"])
-    
     with tab_reg:
         st.subheader("Registrar Novedad de Guía")
         guias = pd.read_sql_query("SELECT cedula, nombre, apellido FROM personal WHERE coordinador_cedula = %s AND cargo = 'Guía' ORDER BY nombre", conn, params=(user_actual["cedula"],))
@@ -114,7 +113,6 @@ if user_actual["cargo"] == "Coordinador":
             fila_actual = pendientes[pendientes["ID"] == id_edit].iloc[0]
             tipos_lista = ["Día Libre", "Inasistencia Justificada", "Inasistencia Injustificada"]
             idx_tipo = tipos_lista.index(fila_actual["Tipo"]) if fila_actual["Tipo"] in tipos_lista else 0
-            
             with st.form("form_editar_coord"):
                 st.write(f"**Guía:** {fila_actual['Guía']} ({fila_actual['Cédula']})")
                 nuevo_tipo = st.selectbox("Tipo de Registro:", tipos_lista, index=idx_tipo)
@@ -122,11 +120,9 @@ if user_actual["cargo"] == "Coordinador":
                 nueva_f1 = c1.date_input("Fecha Inicio", fila_actual["Desde"])
                 nueva_f2 = c2.date_input("Fecha Fin", fila_actual["Hasta"])
                 nueva_obs = st.text_area("Observaciones / Justificación", value=fila_actual["Observación"] or "")
-                
                 col_btn1, col_btn2 = st.columns(2)
                 guardar_cambios = col_btn1.form_submit_button("💾 Guardar Cambios", use_container_width=True)
                 eliminar_reg = col_btn2.form_submit_button("🗑️ Eliminar Registro", use_container_width=True)
-                
                 if guardar_cambios:
                     if nueva_f2 < nueva_f1:
                         st.error("La fecha final no puede ser anterior a la inicial.")
@@ -137,7 +133,6 @@ if user_actual["cargo"] == "Coordinador":
                         cur.close()
                         st.success(f"✅ Registro #{id_edit} modificado.")
                         st.rerun()
-                
                 if eliminar_reg:
                     cur = conn.cursor()
                     cur.execute("DELETE FROM registros WHERE id = %s AND registrado_por = %s", (int(id_edit), user_actual["cedula"]))
@@ -153,7 +148,6 @@ if user_actual["cargo"] == "Coordinador":
 elif user_actual["cargo"] == "Supervisor":
     tab1, tab2 = st.tabs(["🔍 Revisión y Edición de Registros", "👥 Gestión de Personal"])
     conn = get_connection()
-    
     with tab1:
         st.subheader("Registros Reportados por Coordinadores")
         filtro_estado = st.selectbox("Filtrar por estado:", ["TODOS", "PENDIENTE", "APROBADO", "RECHAZADO"])
@@ -163,7 +157,6 @@ elif user_actual["cargo"] == "Supervisor":
         query += " ORDER BY r.id DESC"
         df_reg = pd.read_sql_query(query, conn)
         st.dataframe(df_reg, use_container_width=True, hide_index=True)
-        
         if not df_reg.empty:
             st.divider()
             col_izq, col_der = st.columns(2)
