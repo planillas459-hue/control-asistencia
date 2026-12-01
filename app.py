@@ -170,16 +170,5 @@ elif user_actual["cargo"] == "Supervisor":
         if not df_reg.empty:
             st.divider()
             col_izq, col_der = st.columns(2)
-            
-                        with col_izq:
+            with col_izq:
                 st.markdown("#### ✅ Validar Estado Rápido")
-                id_sel = st.selectbox("Selecciona ID:", df_reg["ID"].tolist(), key="sel_val")
-                nuevo_estado = st.selectbox("Nuevo Estado:", ["APROBADO", "RECHAZADO", "PENDIENTE"])
-                if st.button("Actualizar Estado", use_container_width=True):
-                    cur = conn.cursor()
-                    cur.execute("UPDATE registros SET estado_revision = %s WHERE id = %s", (nuevo_estado, int(id_sel)))
-                    conn.commit()
-                    cur.close()
-                    st.success(f"Registro #{id_sel} actualizado a {nuevo_estado}.")
-                    st.rerun()
-
